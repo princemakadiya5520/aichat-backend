@@ -68,18 +68,23 @@ def create_app() -> FastAPI:
         await app.state.ingestion_worker.stop()
         logger.info("application_shutdown")
 
+    is_prod = settings.app_env.lower() == "production"
     app = FastAPI(
         title=settings.app_name,
         version="1.0.0",
         lifespan=lifespan,
+        # Hide interactive API docs & OpenAPI schema in production so /admin/* routes stay undisclosed.
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
 
     # Dashboard CORS origins come from ALLOWED_DASHBOARD_ORIGINS.
-    # Embed widget endpoints also enforce strict per-tenant allowed_origins in auth dependency.
+    # In production, fail closed (no wildcard fallback) if unset.
     dashboard_origins = settings.parsed_dashboard_origins()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=dashboard_origins if dashboard_origins else ["*"],
+        allow_origins=dashboard_origins if dashboard_origins else ([] if is_prod else ["*"]),
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Admin-Key", "X-Trace-Id"],
@@ -98,6 +103,14 @@ def create_app() -> FastAPI:
             response = await call_next(request)
             latency_ms = int((time.perf_counter() - start) * 1000)
             response.headers["X-Trace-Id"] = trace_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+            response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+            if is_prod:
+                response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+            if request.url.path.startswith("/admin") or request.url.path.startswith(settings.api_v1_prefix):
+                response.headers["Cache-Control"] = "no-store"
             logger.info(
                 "http_request",
                 extra={"status_code": response.status_code, "latency_ms": latency_ms},

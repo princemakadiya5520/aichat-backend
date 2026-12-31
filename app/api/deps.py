@@ -1,4 +1,7 @@
 import hmac
+import logging
+import time
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -109,9 +112,60 @@ async def get_authenticated_tenant(
     return AuthenticatedTenant(tenant=tenant, api_key=api_key, trace_id=trace_id)
 
 
+_admin_auth_logger = logging.getLogger(__name__)
+_ADMIN_FAIL_WINDOW_S = 60.0
+_ADMIN_MAX_FAILURES = 5
+_admin_failures: dict[str, deque[float]] = defaultdict(deque)
+_PLACEHOLDER_ADMIN_KEYS = {
+    "",
+    "replace-with-strong-admin-api-key",
+    "changeme",
+    "admin",
+}
+
+
+def _check_admin_rate_limit(client_ip: str) -> None:
+    now = time.monotonic()
+    q = _admin_failures[client_ip]
+    while q and now - q[0] > _ADMIN_FAIL_WINDOW_S:
+        q.popleft()
+    if len(q) >= _ADMIN_MAX_FAILURES:
+        retry_after = max(1.0, _ADMIN_FAIL_WINDOW_S - (now - q[0]))
+        raise RateLimitExceededError(retry_after)
+
+
+def _record_admin_failure(client_ip: str) -> None:
+    now = time.monotonic()
+    q = _admin_failures[client_ip]
+    q.append(now)
+    while q and now - q[0] > _ADMIN_FAIL_WINDOW_S:
+        q.popleft()
+
+
 async def require_admin_key(
+    request: Request,
     x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
 ) -> None:
     settings = get_settings()
-    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip(), settings.admin_api_key):
+    client_ip = request.client.host if request.client else "unknown"
+    _check_admin_rate_limit(client_ip)
+
+    configured = (settings.admin_api_key or "").strip()
+    if configured in _PLACEHOLDER_ADMIN_KEYS:
+        _admin_auth_logger.error("admin_key_not_configured")
+        raise AuthenticationError("Admin access is disabled until ADMIN_API_KEY is configured.")
+
+    if settings.app_env.lower() == "production" and len(configured) < 16:
+        _admin_auth_logger.error("admin_key_too_short_in_production")
+        raise AuthenticationError("Admin access is disabled due to weak ADMIN_API_KEY configuration.")
+
+    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip(), configured):
+        _record_admin_failure(client_ip)
+        _admin_auth_logger.warning(
+            "admin_auth_failed",
+            extra={"client_ip": client_ip, "path": request.url.path},
+        )
         raise AuthenticationError("Invalid or missing admin key.")
+
+    # Clear recent failures for this IP after valid authentication
+    _admin_failures.pop(client_ip, None)

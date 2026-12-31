@@ -1,0 +1,30 @@
+# Secrets & local environment files (NEVER bake into Docker image!)
+.env
+.env.*
+!.env.example
+
+# Git & editor files
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Python caches & virtualenvs
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Local databases, logs & test/dev helpers
+*.db
+*.sqlite
+*.sqlite3
+*.log
+tests
+scripts
+docs
+README.md
