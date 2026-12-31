@@ -1,0 +1,80 @@
+services:
+  - type: web
+    name: aichat-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_NAME
+        value: "aichat Multi-Tenant SaaS API"
+      - key: APP_ENV
+        value: production
+      - key: ALLOW_MISSING_ORIGIN_IN_DEV
+        value: "false"
+      - key: ALLOWED_DASHBOARD_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SYNC_URL
+        sync: false
+      - key: API_KEY_PEPPER
+        generateValue: true
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: PAYMENT_WEBHOOK_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: qwen/qwen3.8-27b
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+
+  # Optional background workers (upgrade plan if needed on Render)
+  - type: worker
+    name: aichat-watchdog
+    runtime: docker
+    dockerCommand: python -m watchdog.worker
+    envVars:
+      - key: WATCHDOG_API_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: WATCHDOG_INTERVAL_SECONDS
+        value: "300"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+
+  - type: worker
+    name: aichat-telegram-bot
+    runtime: docker
+    dockerCommand: python -m watchdog.telegram_bot
+    envVars:
+      - key: WATCHDOG_API_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: qwen/qwen3.8-27b
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false

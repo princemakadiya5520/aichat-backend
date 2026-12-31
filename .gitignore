@@ -1,0 +1,23 @@
+# Secrets & environment files (NEVER commit!)
+.env
+.env.*
+!.env.example
+!env.example
+
+# Python & virtualenvs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs, local DBs & temp files
+*.log
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store
+Thumbs.db
