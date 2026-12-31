@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from app.core.config import get_settings
+from app.core.logging import redact_sensitive
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +34,11 @@ async def send_telegram_alert(
         )
         return False
 
-    lines = [f"[{severity}] {message}"]
+    lines = [f"[{severity}] {redact_sensitive(message, max_len=1200)}"]
     if metadata:
         for key, value in metadata.items():
-            lines.append(f"- {key}: {value}")
+            safe_val = redact_sensitive(str(value), max_len=300)
+            lines.append(f"- {key}: {safe_val}")
     text = "\n".join(lines)[:4000]
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"

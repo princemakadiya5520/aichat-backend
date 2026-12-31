@@ -1,13 +1,17 @@
+import base64
 import time
 
+from app.api.routes.webhooks import normalize_dodo_payload
 from app.core.prompt_guard import check_prompt_injection
 from app.core.security import (
+    compute_standard_webhook_signature,
     compute_webhook_signature,
     extract_key_prefix,
     generate_api_key,
     hash_api_key,
     is_origin_allowed,
     verify_api_key,
+    verify_standard_webhook_signature,
     verify_webhook_signature,
 )
 
@@ -76,3 +80,26 @@ def test_prompt_injection_guard():
     too_long = check_prompt_injection("a" * 2500, max_chars=2000)
     assert too_long.safe is False
     assert "max_length_exceeded" in too_long.matched_rules
+
+
+def test_standard_webhook_dodo_signature_and_payload_mapping():
+    raw_key = b"0123456789abcdef0123456789abcdef"
+    secret = f"whsec_{base64.b64encode(raw_key).decode('ascii')}"
+    body = b'{"type":"subscription.active","data":{"subscription_id":"sub_1","total_amount":12900,"currency":"USD","metadata":{"tenant_id":"11111111-1111-1111-1111-111111111111","plan_code":"3m"}}}'
+    msg_id = "msg_abc123"
+    now_ts = str(int(time.time()))
+    valid_sig = compute_standard_webhook_signature(body, secret, msg_id, now_ts)
+
+    assert verify_standard_webhook_signature(body, secret, msg_id, now_ts, valid_sig) is True
+    assert verify_standard_webhook_signature(body, secret, msg_id, now_ts, f"v1,invalid {valid_sig}") is True
+    assert verify_standard_webhook_signature(body, secret, msg_id, now_ts, "v1,bad") is False
+    assert verify_standard_webhook_signature(body, secret, msg_id, str(int(time.time()) - 999), valid_sig) is False
+    assert verify_standard_webhook_signature(body, "replace-with-webhook-hmac-sha256-secret", msg_id, now_ts, valid_sig) is False
+
+    import json
+    mapped = normalize_dodo_payload(json.loads(body), msg_id)
+    assert mapped["provider"] == "dodo_payments"
+    assert mapped["event_id"] == msg_id
+    assert mapped["event_type"] == "subscription.active"
+    assert mapped["plan_code"] == "3m"
+    assert mapped["amount_cents"] == 12900

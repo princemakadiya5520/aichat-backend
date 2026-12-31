@@ -91,6 +91,28 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
+    async def body_size_limit_middleware(request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                size = int(content_length)
+            except ValueError:
+                return JSONResponse(status_code=400, content={"error": {"code": "invalid_content_length", "message": "Invalid Content-Length header."}})
+            path = request.url.path
+            if path.startswith("/webhooks/"):
+                limit = 262_144  # 256 KB
+            elif "/documents" in path or "/upload" in path:
+                limit = int(settings.max_upload_size_mb * 1024 * 1024) + 1_048_576
+            else:
+                limit = 1_048_576  # 1 MB for JSON API routes
+            if size > limit:
+                return JSONResponse(
+                    status_code=413,
+                    content={"error": {"code": "payload_too_large", "message": "Request body exceeds allowed size limit."}},
+                )
+        return await call_next(request)
+
+    @app.middleware("http")
     async def observability_middleware(request: Request, call_next):
         trace_id = request.headers.get("X-Trace-Id") or str(uuid.uuid4())
         t_tok = trace_id_ctx.set(trace_id)

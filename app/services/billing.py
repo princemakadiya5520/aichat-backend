@@ -85,7 +85,7 @@ async def process_payment_webhook(
     if tenant is None:
         raise ValueError(f"Tenant {payload.tenant_id} not found")
 
-    if payload.event_type not in {"payment.succeeded", "subscription.renewed", "invoice.paid"}:
+    if payload.event_type not in {"payment.succeeded", "subscription.active", "subscription.renewed", "invoice.paid"}:
         event_row = WebhookEvent(
             tenant_id=tenant.id,
             provider=payload.provider,

@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthenticatedTenant, get_authenticated_tenant
+from app.api.deps import AuthenticatedTenant, enforce_ip_rate_limit, get_authenticated_tenant
 from app.db.models import Lead
 from app.db.repositories import TenantRepository, write_audit_log
 from app.db.session import get_db
@@ -44,9 +44,11 @@ async def list_leads(
 @router.post("", response_model=LeadResponse, status_code=status.HTTP_201_CREATED)
 async def capture_lead(
     payload: LeadCreateRequest,
+    request: Request,
     auth: AuthenticatedTenant = Depends(get_authenticated_tenant),
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
+    enforce_ip_rate_limit(request, scope="leads", max_requests=10, window_seconds=60.0)
     repo = TenantRepository(db, auth.tenant.id)
     lead = await repo.create_lead(
         email=str(payload.email),

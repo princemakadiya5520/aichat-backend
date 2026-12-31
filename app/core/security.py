@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import secrets
@@ -133,6 +134,17 @@ def compute_webhook_signature(
     ).hexdigest()
 
 
+_PLACEHOLDER_SECRETS = frozenset(
+    {
+        "",
+        "replace-with-webhook-hmac-sha256-secret",
+        "replace-with-strong-admin-api-key",
+        "replace-with-64-char-random-hex-pepper",
+        "changeme",
+    }
+)
+
+
 def verify_webhook_signature(
     payload_bytes: bytes,
     signature_header: str | None,
@@ -142,9 +154,11 @@ def verify_webhook_signature(
 ) -> bool:
     """Verify HMAC-SHA256 webhook signature with optional replay timestamp check.
 
-    Accepts either raw hex digest or 'sha256=<hex>'.
+    Accepts either raw hex digest or 'sha256=<hex>'. Fails closed on empty or
+    placeholder secrets.
     """
-    if not signature_header or not secret:
+    cleaned_secret = (secret or "").strip()
+    if not signature_header or cleaned_secret in _PLACEHOLDER_SECRETS:
         return False
 
     provided = signature_header.strip()
@@ -158,8 +172,71 @@ def verify_webhook_signature(
             return False
         if abs(time.time() - ts_int) > max_skew_seconds:
             return False
-        expected = compute_webhook_signature(payload_bytes, secret, timestamp_header.strip())
+        expected = compute_webhook_signature(payload_bytes, cleaned_secret, timestamp_header.strip())
         return hmac.compare_digest(provided.lower(), expected.lower())
 
-    expected = compute_webhook_signature(payload_bytes, secret)
+    expected = compute_webhook_signature(payload_bytes, cleaned_secret)
     return hmac.compare_digest(provided.lower(), expected.lower())
+
+
+def _decode_standard_webhook_secret(secret: str) -> bytes | None:
+    cleaned = (secret or "").strip()
+    if cleaned in _PLACEHOLDER_SECRETS:
+        return None
+    if cleaned.startswith("whsec_"):
+        raw_b64 = cleaned[6:]
+        try:
+            return base64.b64decode(raw_b64, validate=True)
+        except Exception:
+            return None
+    return cleaned.encode("utf-8")
+
+
+def compute_standard_webhook_signature(
+    payload_bytes: bytes,
+    secret: str,
+    webhook_id: str,
+    webhook_timestamp: str,
+) -> str:
+    """Compute Standard Webhooks (Dodo Payments / Svix) v1 HMAC-SHA256 signature."""
+    key = _decode_standard_webhook_secret(secret)
+    if not key:
+        raise ValueError("Invalid or placeholder webhook secret.")
+    signed = f"{webhook_id}.{webhook_timestamp}.".encode("utf-8") + payload_bytes
+    digest = hmac.new(key, signed, hashlib.sha256).digest()
+    return f"v1,{base64.b64encode(digest).decode('ascii')}"
+
+
+def verify_standard_webhook_signature(
+    payload_bytes: bytes,
+    secret: str,
+    webhook_id: str | None,
+    webhook_timestamp: str | None,
+    signature_header: str | None,
+    max_skew_seconds: int = 300,
+) -> bool:
+    """Verify Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+
+    Supports space-separated rotated signatures (e.g. `v1,<old> v1,<new>`) and enforces
+    timestamp replay protection with constant-time comparison.
+    """
+    if not webhook_id or not webhook_timestamp or not signature_header:
+        return False
+    key = _decode_standard_webhook_secret(secret)
+    if not key:
+        return False
+    try:
+        ts_int = int(webhook_timestamp.strip())
+    except ValueError:
+        return False
+    if abs(time.time() - ts_int) > max_skew_seconds:
+        return False
+
+    signed = f"{webhook_id.strip()}.{webhook_timestamp.strip()}.".encode("utf-8") + payload_bytes
+    expected_b64 = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode("ascii")
+
+    for part in signature_header.strip().split():
+        version, sep, sig_value = part.partition(",")
+        if sep == "," and version == "v1" and hmac.compare_digest(sig_value.strip(), expected_b64):
+            return True
+    return False

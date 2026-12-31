@@ -4,7 +4,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthenticatedTenant, get_authenticated_tenant
+from app.api.deps import AuthenticatedTenant, enforce_ip_rate_limit, get_authenticated_tenant
 from app.core.config import get_settings
 from app.core.exceptions import PromptInjectionError
 from app.core.prompt_guard import check_prompt_injection
@@ -44,6 +44,7 @@ async def chat_endpoint(
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
     settings = get_settings()
+    enforce_ip_rate_limit(request, scope="chat", max_requests=30, window_seconds=60.0)
     tenant = auth.tenant
     trace_id = auth.trace_id
     tenant_cb = request.app.state.tenant_breakers.get(str(tenant.id))

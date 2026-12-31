@@ -142,6 +142,30 @@ def _record_admin_failure(client_ip: str) -> None:
         q.popleft()
 
 
+_ip_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+def enforce_ip_rate_limit(
+    request: Request,
+    *,
+    scope: str,
+    max_requests: int,
+    window_seconds: float = 60.0,
+) -> None:
+    """Sliding-window per-IP rate limiter for public widget endpoints (chat, leads)."""
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    client_ip = forwarded or (request.client.host if request.client else "unknown")
+    key = f"{scope}:{client_ip}"
+    now = time.monotonic()
+    q = _ip_buckets[key]
+    while q and now - q[0] > window_seconds:
+        q.popleft()
+    if len(q) >= max_requests:
+        retry_after = max(1.0, window_seconds - (now - q[0]))
+        raise RateLimitExceededError(retry_after)
+    q.append(now)
+
+
 async def require_admin_key(
     request: Request,
     x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
